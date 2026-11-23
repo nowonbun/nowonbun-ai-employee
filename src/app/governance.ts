@@ -1,9 +1,10 @@
+import { internalTools } from './internal-tools.js';
 import { createHash } from 'node:crypto';
 import { AppError, type Store } from './store.js';
 import type { Row } from './db.js';
 import { parseSkill } from './domain.js';
 
-export const MCP_TOOLS = ['operation_get', 'allowed_workers', 'inbox_list', 'inbox_ack', 'work_order_get', 'task_get', 'work_process_list', 'work_process_create', 'work_cycle_record', 'task_delegate', 'task_checkpoint', 'work_log_append', 'task_result_submit', 'work_order_report_submit'];
+export const MCP_TOOLS = Object.keys(internalTools);
 type SkillSnapshot = { id: string; version: number; hash: string; name: string; content: string; source: 'common' | 'individual' };
 export type RunSkills = { policyRevision: number; individualRevision: number; skills: SkillSnapshot[] };
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');

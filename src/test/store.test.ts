@@ -353,7 +353,7 @@ test('지속 업무는 기한이 도래한 회차로 실적을 세고 전체 진
   }
 });
 
-test('근거가 부족한 Task가 남은 업무 지시는 보고 완료로 처리하지 않는다', () => {
+test('근거 부족 보고를 차단하고 검증된 최종 보고는 Task도 완료한다', () => {
   const { db, cleanup } = fixture();
   try {
     const base = {
@@ -381,7 +381,7 @@ test('근거가 부족한 Task가 남은 업무 지시는 보고 완료로 처�
       acceptance: '성과 확인',
       managerId: manager.employeeId,
     });
-    db.taskDelegate(manager.employeeId, 't', {
+    const delegated = db.taskDelegate(manager.employeeId, 't', {
       workOrderId: order.workOrderId,
       workerId: worker.employeeId,
       title: '조사',
@@ -399,6 +399,31 @@ test('근거가 부족한 Task가 남은 업무 지시는 보고 완료로 처�
       db.get('work_orders', order.workOrderId)?.status,
       'needs_attention'
     );
+    assert.equal(db.get('tasks', delegated.taskId)?.status, 'queued');
+    db.taskCheckpoint(worker.employeeId, 'verified', { taskId: delegated.taskId, expectedRevision: 1, criterionId: 'a', evidence: '검증된 산출물' });
+    db.taskResultSubmit(worker.employeeId, 'result', { taskId: delegated.taskId, expectedRevision: 2, result: '완료', evidence: '검증된 산출물' });
+    const child = db.taskDelegate(manager.employeeId, 'child', { parentTaskId: delegated.taskId, workerId: worker.employeeId, title: '하위 조사', goal: '하위 근거', criteria: [{ id: 'child', label: '하위 증거', weight: 1 }] });
+    assert.equal(db.get('tasks', child.taskId)?.work_order_id, order.workOrderId);
+    // 이전 DB의 하위 작업은 work_order_id가 null일 수 있다.
+    db.run('UPDATE tasks SET work_order_id=NULL WHERE id=?', child.taskId);
+    assert.equal(db.taskWorkOrder(child.taskId)?.id, order.workOrderId);
+    const incomplete = db.workOrderReportSubmit(manager.employeeId, 'child-pending', { workOrderId: order.workOrderId, expectedRevision: 2, report: '하위 미완료', evidence: '상위만 검증됨' });
+    assert.equal(incomplete.status, 'needs_attention');
+    assert.equal(db.get('tasks', delegated.taskId)?.status, 'reviewing');
+    db.taskCheckpoint(worker.employeeId, 'child-cp', { taskId: child.taskId, expectedRevision: 1, criterionId: 'child', evidence: '하위 근거 확인' });
+    db.taskResultSubmit(worker.employeeId, 'child-result', { taskId: child.taskId, expectedRevision: 2, result: '하위 완료', evidence: '하위 근거 확인' });
+    const accepted = db.workOrderReportSubmit(manager.employeeId, 'accepted-report', { workOrderId: order.workOrderId, expectedRevision: 3, report: '최종 확인 완료', evidence: '실무 근거 검토 완료' });
+    assert.equal(accepted.status, 'reported');
+    assert.equal(db.get('tasks', delegated.taskId)?.status, 'completed');
+    assert.equal(db.get('tasks', delegated.taskId)?.revision, 4);
+    assert.equal(db.get('tasks', child.taskId)?.status, 'completed');
+    db.taskDelegate(manager.employeeId, 'follow-up', { workOrderId: order.workOrderId, workerId: worker.employeeId, title: '후속 작업', goal: '목표를 계속 수행', criteria: [{ id: 'next', label: '새 근거', weight: 1 }] });
+    assert.equal(db.get('work_orders', order.workOrderId)?.status, 'active');
+    assert.equal(db.get('work_orders', order.workOrderId)?.revision, 5);
+    assert.equal(db.get('work_orders', order.workOrderId)?.report, '최종 확인 완료');
+    db.run("UPDATE work_orders SET status='paused' WHERE id=?", order.workOrderId);
+    assert.throws(() => db.taskDelegate(manager.employeeId, 'paused-child', { parentTaskId: child.taskId, workerId: worker.employeeId, title: '금지', goal: '중지된 상위 업무', criteria: [{ id: 'a', label: '근거', weight: 1 }] }), /FORBIDDEN/);
+
   } finally {
     cleanup();
   }

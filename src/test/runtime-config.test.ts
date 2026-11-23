@@ -64,7 +64,7 @@ test('로컬 종료는 실행 중인 자식을 중지하고 Run과 토큰 정리
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'local-runner-stop-')));
   const store = new Store(':memory:');
   writeFileSync(join(root, 'exec'), 'process.stdin.resume(); setInterval(()=>{},1000);', 'utf8');
-  const runner = new Runner(store, { codexBin: process.execPath, workspaceRoot: root, codexHome: root, mcpUrl: 'http://127.0.0.1', autoResume: false, retryableExitCodes: [], maxRetries: 0 });
+  const runner = new Runner(store, { codexBin: process.execPath, codexArgsPrefix: [join(root, 'exec')], workspaceRoot: root, codexHome: root, mcpUrl: 'http://127.0.0.1', autoResume: false, retryableExitCodes: [], maxRetries: 0 });
   try {
     store.employeeCreate('operator', 'e', { name: 'AI', responsibility: '종료 확인', role: 'worker', model: 'gpt-6.1-sol', persona: '', skillIds: [], cwd: root });
     const pending = runner.runOne();
@@ -119,7 +119,7 @@ test('로컬 start의 env 파일 로딩으로 HTTP 서비스를 시작하고 종
   const exited = once(child, 'exit');
   try {
     let healthy = false;
-    for (let count = 0; count < 60; count++) {
+    for (let count = 0; count < 150; count++) {
       if (child.exitCode !== null) throw new Error(output);
       try {
         const response = await fetch(`http://127.0.0.1:${port}/healthz`);

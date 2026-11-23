@@ -60,6 +60,15 @@ test('System MCP는 AI 직원 토큰으로 허용된 대상만 반환하고 Oper
     await client.connect(transport);
     const tools = await client.listTools();
     assert.ok(tools.tools.some((tool) => tool.name === 'operation_get'));
+    assert.equal(tools.tools.find(tool => tool.name === 'whoami')?.annotations?.readOnlyHint, true);
+    assert.equal(tools.tools.find(tool => tool.name === 'task_delegate')?.annotations?.readOnlyHint, false);
+    for (const name of ['whoami', 'usage', 'session_create', 'session_list'])
+      assert.ok(tools.tools.some(tool => tool.name === name), name);
+    const identity = await client.callTool({ name: 'whoami', arguments: {} });
+    assert.equal(JSON.parse((identity.content[0] as { text: string }).text).employeeId, manager.employeeId);
+    const usage = await client.callTool({ name: 'usage', arguments: {} });
+    const catalog = JSON.parse((usage.content[0] as { text: string }).text);
+    assert.deepEqual(catalog.tools.map((tool: { name: string }) => tool.name).sort(), tools.tools.map(tool => tool.name).sort());
     const result = await client.callTool({
       name: 'allowed_workers',
       arguments: {},

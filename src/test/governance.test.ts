@@ -89,7 +89,7 @@ test('정책 API는 운영자 전용이며 MCP 관측은 안전한 메타데이�
     const observe = (body: unknown) => fetch(`${mcpBase}/internal/mcp-observation`, { method: 'POST', headers: aiHeaders, body: JSON.stringify(body) });
     assert.equal((await observe({ callId, phase: 'start', tool: 'inbox_list' })).status, 200);
     assert.equal((await observe({ callId, phase: 'start', tool: 'inbox_list' })).status, 200);
-    assert.equal((await fetch(`${mcpBase}/internal/mcp`, { method: 'POST', headers: aiHeaders, body: JSON.stringify({ callId, tool: 'inbox_list', args: { secret: 'DO-NOT-DISPLAY' } }) })).status, 200);
+    assert.equal((await fetch(`${mcpBase}/internal/mcp`, { method: 'POST', headers: aiHeaders, body: JSON.stringify({ callId, tool: 'inbox_list', args: {}, secret: 'DO-NOT-DISPLAY' }) })).status, 200);
     assert.equal((await observe({ callId, phase: 'end', status: 'success', durationMs: 20 })).status, 200);
     const timeoutId = randomUUID();
     await observe({ callId: timeoutId, phase: 'start', tool: 'task_delegate', targetId: employee.employeeId });

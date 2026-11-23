@@ -25,6 +25,9 @@
 - [프로토타입 안내서](prototype/guidebook.html)
 - [설치·실행 및 운영 안내](src/README.md)
 - [외부 관리 MCP 안내](src/ADMIN_MCP.md)
+- [직원용 MCP·세션 유지 안내](src/EMPLOYEE_MCP.md)
+- [최종 테스트 사양](test-case/acceptance-spec.ko.md)
+- [검증 결과와 재개 지점](work/progress.ko.md)
 
 ## 로컬 실행
 
@@ -60,4 +63,4 @@ npm run typecheck
 npm run build
 ```
 
-이 README 작성 과정에서는 애플리케이션 실행이나 위 개발 검증 명령을 수행하지 않았습니다. 실제 Codex CLI 연동 및 운영 환경 동작은 검증되지 않음입니다.
+2026-11-22 최종 회귀 테스트 **57/57**, 실제 Codex 연동 **10/10 단계**를 통과했습니다. 타입 검사·빌드와 GPT-6 Luna 독립 테스트도 수행했습니다. [검증 결과](test-case/results.ko.md)와 [최종 로그](work/final-test-complete.log)를 확인하세요. 실제 CLI는 이 계정이 지원하는 GPT-5.6-Sol로 검증했습니다. 운영 배포·.env·운영 DB 변경은 수행하지 않았으며, 운영 모델 설정은 계정의 실제 지원 목록에 맞춰야 합니다.

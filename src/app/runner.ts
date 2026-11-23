@@ -10,6 +10,7 @@ import { runnerEnvironment } from './runtime-config.js';
 
 export type RunnerOptions = {
   codexBin: string;
+  codexArgsPrefix?: string[];
   workspaceRoot: string;
   codexHome: string;
   mcpUrl: string;
@@ -162,11 +163,8 @@ export class Runner {
           )
         )
           throw new AppError('FORBIDDEN', 'call permission revoked', 403);
-        if (task.work_order_id) {
-          const order = this.store.get(
-            'work_orders',
-            String(task.work_order_id)
-          );
+        if (task.work_order_id || task.parent_task_id) {
+          const order = this.store.taskWorkOrder(String(task.id));
           if (!order || order.status === 'paused')
             throw new AppError('FORBIDDEN', 'work order paused', 403);
         }
@@ -183,7 +181,7 @@ export class Runner {
       const cwd = this.cwdFor(employee);
       const snapshot = new Governance(this.store).captureRun(runId, session);
       const prompt = this.prompt(job, session, employee, snapshot);
-      if (!interview) token = this.store.tokenIssue(String(employee.id));
+      if (!interview) token = this.store.tokenIssue(String(employee.id), (this.options.maxRunMs ?? 4 * 3600000) + 60000);
       const args = buildCodexArgs(
         String(session.model),
         session.codex_id ? String(session.codex_id) : null,
@@ -202,10 +200,13 @@ export class Runner {
         `mcp_servers.ai_employee.args=${JSON.stringify([mcpScript])}`,
         '-c',
         'mcp_servers.ai_employee.env_vars=["AI_EMPLOYEE_MCP_TOKEN","AI_EMPLOYEE_MCP_URL"]',
+        '-c',
+        'mcp_servers.ai_employee.default_tools_approval_mode="approve"',
       ];
       args.splice(
         args.length - 1,
         0,
+        '--skip-git-repo-check',
         ...(interview ? configs.slice(0, 5) : configs)
       );
       const env = runnerEnvironment(process.env, this.options.codexHome);
@@ -213,13 +214,15 @@ export class Runner {
         env.AI_EMPLOYEE_MCP_TOKEN = token;
         env.AI_EMPLOYEE_MCP_URL = this.options.mcpUrl;
       }
-      const child = spawn(this.options.codexBin, args, {
+      const child = spawn(this.options.codexBin, [...(this.options.codexArgsPrefix ?? []), ...args], {
         cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: false,
       });
       this.children.set(runId, child);
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
       let timedOut = false;
       const deadline = setTimeout(
         () => {
@@ -232,6 +235,8 @@ export class Runner {
       child.stdin.end(prompt);
       let stdout = '';
       let stderr = '';
+      let stderrHead = '';
+      let cliError = '';
       let toolSeen = false;
       let startedId: string | null = null;
       let fatal: Error | null = null;
@@ -256,6 +261,13 @@ export class Runner {
             continue;
           }
           try {
+            if (event.type === 'error' || event.type === 'turn.failed') {
+              const detail = event.error && typeof event.error === 'object' ? (event.error as Record<string, unknown>).message : event.message;
+              if (typeof detail === 'string') {
+                cliError = mask(detail, token).slice(0, 2000);
+                this.store.appendEvent(String(session.id), runId, 'error', cliError);
+              }
+            }
             if (
               typeof event.retry_after_ms === 'number' &&
               Number.isFinite(event.retry_after_ms) &&
@@ -296,8 +308,8 @@ export class Runner {
                 const content =
                   typeof item.aggregated_output === 'string'
                     ? item.aggregated_output
-                    : typeof item.result === 'string'
-                      ? item.result
+                    : item.result !== undefined
+                      ? JSON.stringify({ server: item.server, tool: item.tool, arguments: item.arguments, status: item.status, result: item.result, error: item.error })
                       : '';
                 this.store.appendEvent(
                   String(session.id),
@@ -324,12 +336,12 @@ export class Runner {
         }
       });
       child.stderr.on('data', (chunk) => {
+        stderrHead = (stderrHead + String(chunk)).slice(0, 4000);
         stderr = (stderr + String(chunk)).slice(-4000);
       });
       const exitCode = await new Promise<number | null>((resolve) => {
         child.once('error', (error) => {
           stderr = String(error);
-          resolve(null);
         });
         child.once('close', (code) => resolve(code));
       });
@@ -378,7 +390,7 @@ export class Runner {
         const reason =
           exitCode === 0
             ? 'session_id_missing'
-            : `exit_${exitCode ?? 'unknown'}: ${mask(stderr, token).slice(0, 500)}`;
+            : `exit_${exitCode ?? 'unknown'}: ${mask(cliError || stderrHead || stderr, token).slice(0, 500)}`;
         this.store.finishRun(
           runId,
           String(job.id),

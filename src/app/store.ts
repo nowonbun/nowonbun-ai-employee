@@ -194,6 +194,8 @@ export class Store {
       at,
       at
     );
+    if (!['interview_message', 'operator_message'].includes(kind))
+      this.appendEvent(sessionId, null, 'user', prompt, 'job');
     return jobId;
   }
   employeeCreate(
@@ -271,7 +273,7 @@ export class Store {
         sessionId,
         'initialize',
         null,
-        '세션을 초기화하세요. 응답은 간결하게 작성하세요.',
+        '이 실행의 세션은 시스템이 이미 생성·연결합니다. session_create 호출이나 다른 작업 없이 "준비 완료"라고만 응답하세요.',
         operationId
       );
       this.audit(actor, 'employee.create', employeeId, { sessionId });
@@ -381,7 +383,7 @@ export class Store {
           sessionId,
           'initialize',
           null,
-          '새 업무 세션을 초기화하세요.',
+          '이 실행은 시스템이 새 업무 세션을 연결하는 초기 실행입니다. session_create 호출이나 다른 작업 없이 "준비 완료"라고만 응답하세요.',
           operationId
         );
         this.audit(actor, 'employee.session.add', sessionId, { employeeId });
@@ -590,6 +592,9 @@ export class Store {
       }
     );
   }
+  taskWorkOrder(taskId: string): Row | undefined {
+    return this.row('WITH RECURSIVE ancestors(id,parent_task_id,work_order_id) AS (SELECT id,parent_task_id,work_order_id FROM tasks WHERE id=? UNION SELECT t.id,t.parent_task_id,t.work_order_id FROM tasks t JOIN ancestors a ON t.id=a.parent_task_id) SELECT w.* FROM work_orders w JOIN ancestors a ON a.work_order_id=w.id LIMIT 1', taskId);
+  }
   taskDelegate(
     managerId: string,
     key: string,
@@ -597,6 +602,7 @@ export class Store {
       workOrderId?: string;
       parentTaskId?: string;
       workerId: string;
+      sessionId?: string;
       title: string;
       goal: string;
       criteria: Criterion[];
@@ -626,8 +632,10 @@ export class Store {
         if (
           !manager ||
           manager.role !== 'manager' ||
+          manager.status !== 'active' ||
           !worker ||
           worker.role !== 'worker' ||
+          worker.status !== 'active' ||
           !this.row(
             'SELECT * FROM call_permissions WHERE manager_id=? AND worker_id=?',
             managerId,
@@ -635,6 +643,7 @@ export class Store {
           )
         )
           throw new AppError('FORBIDDEN', 'call permission', 403);
+        let workOrderId = input.workOrderId ?? null;
         if (input.workOrderId) {
           const order = this.get('work_orders', input.workOrderId);
           if (
@@ -648,12 +657,18 @@ export class Store {
           const parent = this.get('tasks', input.parentTaskId);
           if (!parent || parent.manager_id !== managerId)
             throw new AppError('FORBIDDEN', 'parent task', 403);
+          const order = this.taskWorkOrder(input.parentTaskId);
+          if (!order || order.manager_id !== managerId || order.status === 'paused')
+            throw new AppError('FORBIDDEN', 'work order', 403);
+          workOrderId = String(order.id);
         }
-        const session = this.row(
-          'SELECT * FROM sessions WHERE employee_id=? AND is_current=1',
-          input.workerId
-        );
+        const session = input.sessionId ? this.get('sessions', input.sessionId) : this.row(
+          'SELECT * FROM sessions WHERE employee_id=? AND is_current=1', input.workerId);
         if (!session) throw new AppError('NOT_FOUND', 'worker session', 404);
+        if (session.employee_id !== input.workerId || this.row('SELECT id FROM interviews WHERE session_id=?', String(session.id)))
+          throw new AppError('FORBIDDEN', 'worker session', 403);
+        if (input.sessionId && (!session.codex_id || session.status !== 'ready'))
+          throw new AppError('CONFLICT', 'session not ready', 409);
         const taskId = id();
         const at = timestamp();
         const criteria = input.criteria.map((c) => ({
@@ -666,7 +681,7 @@ export class Store {
         this.run(
           'INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
           taskId,
-          input.workOrderId ?? null,
+          workOrderId,
           input.parentTaskId ?? null,
           managerId,
           input.workerId,
@@ -690,6 +705,10 @@ export class Store {
         this.audit(managerId, 'task.delegate', taskId, {
           workerId: input.workerId,
         });
+        if (workOrderId && this.get('work_orders', workOrderId)?.status === 'reported') {
+          this.run("UPDATE work_orders SET status='active',revision=revision+1,updated_at=? WHERE id=?", at, workOrderId);
+          this.audit(managerId, 'work_order.reopen', workOrderId, { taskId, reason: 'follow_up_delegation', previousReportPreserved: true });
+        }
         return { operationId, taskId, jobId };
       }
     );
@@ -826,7 +845,7 @@ export class Store {
       if (order.revision !== input.expectedRevision)
         throw new AppError('CONFLICT', 'work order revision', 409);
       const tasks = this.rows(
-        'SELECT * FROM tasks WHERE work_order_id=?',
+          'WITH RECURSIVE related(id) AS (SELECT id FROM tasks WHERE work_order_id=? UNION SELECT t.id FROM tasks t JOIN related r ON t.parent_task_id=r.id) SELECT t.* FROM tasks t JOIN related r ON t.id=r.id',
         input.workOrderId
       );
       const unverified = tasks.some(
@@ -841,6 +860,13 @@ export class Store {
         input.workOrderId
       );
       const status = unverified || openCycles ? 'needs_attention' : 'reported';
+        if (status === 'reported') {
+          for (const task of tasks) {
+            if (task.status !== 'reviewing') continue;
+            this.run("UPDATE tasks SET status='completed',revision=revision+1,updated_at=? WHERE id=?", timestamp(), String(task.id));
+            this.audit(actorId, 'task.accept', String(task.id), { workOrderId: input.workOrderId, evidence });
+          }
+        }
       this.run(
         'UPDATE work_orders SET status=?,report=?,revision=revision+1,updated_at=? WHERE id=?',
         status,
@@ -1447,6 +1473,33 @@ export class Store {
   }
   tokenRevoke(token: string): void {
     this.run('DELETE FROM mcp_tokens WHERE token_hash=?', digest(token));
+  }
+  sessionMessage(actor: string, key: string, sessionId: string, body: string, interviewId?: string): { operationId: string; jobId: string; sessionId: string } {
+    if (!['operator', 'external-admin'].includes(actor)) throw new AppError('FORBIDDEN', 'operator only', 403);
+    const direction = need(body, 'body', 10000);
+    return this.mutate(actor, 'session.message', key, { sessionId, body: direction, interviewId: interviewId ?? null }, operationId => {
+      const session = this.get('sessions', sessionId);
+      if (this.row('SELECT id FROM interviews WHERE session_id=?', sessionId)) throw new AppError('FORBIDDEN', 'use interview_message', 403);
+      if (!session || !session.codex_id || session.status !== 'ready') throw new AppError('CONFLICT', 'session not ready', 409);
+      const employee = this.get('employees', String(session.employee_id));
+      if (!employee || employee.status !== 'active') throw new AppError('FORBIDDEN', 'employee inactive', 403);
+      const prompt = interviewId ? `사용자가 확정한 면담 방향 지침 (면담 ${interviewId}):\n${direction}\n기존 목표와 충돌하거나 범위가 모호하면 완료를 추측하지 말고 사용자에게 확인하세요.` : direction;
+      const jobId = this.enqueue(String(employee.id), sessionId, 'operator_message', interviewId ?? null, prompt, operationId);
+      this.appendEvent(sessionId, null, 'user', prompt, interviewId ? 'interview-direction' : 'operator');
+      this.audit(actor, 'session.message', sessionId, { jobId, interviewId: interviewId ?? null });
+      return { operationId, jobId, sessionId };
+    });
+  }
+  interviewApply(actor: string, key: string, interviewId: string, direction: string) {
+    // 재전송 시 현재 세션이 바뀌었더라도 기존 요청의 대상과 결과를 유지한다.
+    return this.mutate(actor, 'interview.apply', key, { interviewId, direction }, operationId => {
+      const interview = this.get('interviews', interviewId);
+      if (!interview) throw new AppError('NOT_FOUND', 'interview', 404);
+      const session = this.row('SELECT id FROM sessions WHERE employee_id=? AND is_current=1', String(interview.employee_id));
+      if (!session) throw new AppError('NOT_FOUND', 'work session', 404);
+      const result = this.sessionMessage(actor, operationId, String(session.id), direction, interviewId);
+      return result;
+    });
   }
   interviewCreate(employeeId: string, topic: string): Row {
     need(topic, 'topic', 500);

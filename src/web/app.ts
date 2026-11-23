@@ -738,14 +738,14 @@ function interviews() {
       return `<button type="button" class="session-item ${i.id === selectedInterviewId ? 'active' : ''}" data-interview-select="${escapeHtml(i.id)}" aria-current="${i.id === selectedInterviewId ? 'true' : 'false'}"><span class="session-item-avatar">${escapeHtml(String(employee?.name || 'AI').slice(0, 1))}</span><span class="session-item-label"><strong>${escapeHtml(employee?.name || '직원 미등록')}</strong><small>${escapeHtml(i.topic)} · ${date(i.created_at)}</small></span></button>`;
     })
     .join('');
-  const actions = `<div class="row-actions"><button type="button" class="primary" data-interview-create>새 면담 시작</button>${selectedInterviewId ? '<button type="button" class="secondary" data-nav="orders">후속 업무 지시로 이동</button>' : ''}</div>`;
+  const actions = `<div class="row-actions"><button type="button" class="primary" data-interview-create>새 면담 시작</button>${selectedInterviewId ? '<button type="button" class="secondary" data-interview-apply>업무 방향에 적용</button><button type="button" class="secondary" data-nav="orders">후속 업무 지시로 이동</button>' : ''}</div>`;
   return (
     head(
       '1:1 면담',
       '업무를 넘어 대화로. 관리 AI와 실무 AI 모두와 업무와 별도로 1:1 면담을 할 수 있습니다.',
       actions
     ) +
-    `<div class="notice interview-note"><span>면담 내용은 다른 직원에게 자동 공유되지 않습니다. 합의한 업무는 ‘업무 지시’에서 관리 AI에게 의뢰해 주세요.</span><span class="badge">1:1 전용 세션</span></div><section class="panel session-layout"><aside class="session-list" aria-label="면담 목록"><div class="session-list-heading">1:1 면담 · ${records.length}</div>${navigation || '<p class="empty">아직 면담 기록이 없습니다.</p>'}</aside><div class="conversation" id="interview-content"><div class="empty">${selectedInterviewId ? '면담 기록을 불러오는 중입니다.' : '새 면담을 시작해 주세요.'}</div></div></section>`
+    `<div class="notice interview-note"><span>면담 내용은 자동 공유되지 않습니다. 확정한 지침은 ‘업무 방향에 적용’으로 해당 직원에게 전달하고, 새 목표는 ‘업무 지시’에서 관리 AI에게 의뢰하세요.</span><span class="badge">1:1 전용 세션</span></div><section class="panel session-layout"><aside class="session-list" aria-label="면담 목록"><div class="session-list-heading">1:1 면담 · ${records.length}</div>${navigation || '<p class="empty">아직 면담 기록이 없습니다.</p>'}</aside><div class="conversation" id="interview-content"><div class="empty">${selectedInterviewId ? '면담 기록을 불러오는 중입니다.' : '새 면담을 시작해 주세요.'}</div></div></section>`
   );
 }
 async function loadInterview(interviewId: string, cursor = 0) {
@@ -1159,7 +1159,7 @@ function updateSkillPreview() {
 document.addEventListener('click', async (event) => {
   const target = event.target as HTMLElement;
   const button = target.closest<HTMLElement>(
-    '[data-nav],[data-policy-confirm],[data-policy-close],[data-policy-reset],[data-policy-restore],[data-metrics-reset],[data-metrics-tool],[data-metrics-next],[data-show],[data-org],[data-log],[data-order],[data-order-create],[data-order-cancel],[data-order-tab],[data-task],[data-task-filter],[data-process],[data-session],[data-session-next],[data-conversation-select],[data-conversation-next],[data-reindex],[data-config],[data-add-session],[data-interview-create],[data-interview-select],[data-interview-next],[data-skill-mode],[data-job],[data-cancel-run],[data-wake],[data-edit-schedule],[data-employee-create],[data-employee-cancel],[data-expand]'
+    '[data-nav],[data-policy-confirm],[data-policy-close],[data-policy-reset],[data-policy-restore],[data-metrics-reset],[data-metrics-tool],[data-metrics-next],[data-show],[data-org],[data-log],[data-order],[data-order-create],[data-order-cancel],[data-order-tab],[data-task],[data-task-filter],[data-process],[data-session],[data-session-next],[data-conversation-select],[data-conversation-next],[data-reindex],[data-config],[data-add-session],[data-interview-create],[data-interview-apply],[data-interview-select],[data-interview-next],[data-skill-mode],[data-job],[data-cancel-run],[data-wake],[data-edit-schedule],[data-employee-create],[data-employee-cancel],[data-expand]'
   );
   if (!button) return;
   try {
@@ -1402,6 +1402,10 @@ document.addEventListener('click', async (event) => {
             ''
           )}</div></div><div class="form-actions full"><button class="primary">새 세션 준비</button></div></form><p class="hint">실제 ID가 확정되면 현재 세션을 전환합니다. 이전 세션은 이력으로 남습니다.</p>`
       );
+      return;
+    }
+    if (button.hasAttribute('data-interview-apply')) {
+      show('면담 방향을 업무에 적용', `<form data-form="interview-apply" data-interview="${escapeHtml(selectedInterviewId)}" class="form-grid"><label class="full">확정한 방향 지침<textarea name="direction" required maxlength="10000"></textarea></label><p class="hint full">해당 직원의 현재 업무 세션에 이 지침만 전달합니다. 면담 전체는 자동 공유하지 않습니다. 기존 목표·권한을 변경하는 설정은 별도로 확인하세요.</p><div class="form-actions full"><button type="submit" class="primary">지침 전달</button></div></form>`);
       return;
     }
     if (button.hasAttribute('data-interview-create')) {
@@ -1775,6 +1779,10 @@ document.addEventListener('submit', async (event) => {
           topic: get('topic'),
         });
         selectedInterviewId = String(result.id);
+        detail.close();
+        break;
+      case 'interview-apply':
+        result = await api(`/api/interviews/${form.dataset.interview}/apply`, 'POST', { direction: get('direction') }, `interview-apply-${form.dataset.interview}`);
         detail.close();
         break;
       case 'interview-message':

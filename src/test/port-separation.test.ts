@@ -39,7 +39,9 @@ test('웹 또는 MCP 포트 점유 시 시작을 실패시키고 나머지 리�
     child.stdout.on('data', chunk => output += String(chunk));
     child.stderr.on('data', chunk => output += String(chunk));
     const exited = once(child, 'exit');
-    const deadline = setTimeout(() => child.kill('SIGTERM'), 8000);
+    // `tsx`가 Windows에서 cold start를 할 때 다른 병렬 테스트와 겹치면
+    // 8초를 넘길 수 있으므로 시간 초과를 회귀 실패로 오인하지 않도록 한다.
+    const deadline = setTimeout(() => child.kill('SIGTERM'), 30000);
     try {
       const [code] = await exited;
       assert.equal(code, 1, output);

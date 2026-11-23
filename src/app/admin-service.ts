@@ -39,6 +39,7 @@ export class AdminService {
     };
     const write = { write: true }, destructive = { write: true, destructive: true };
     const config = { model: text(80), persona: z.string().max(10000).default(''), skillIds: z.array(uuid).max(500).default([]) };
+    add('whoami', '외부 관리 MCP의 인증 역할·권한·연결 포트를 확인합니다. 비밀 토큰은 반환하지 않습니다.', {}, () => ({ identity: 'external-admin', role: 'operator', scope: 'administration', ports: options.ports, permissions: '웹 운영 기능 전체. 감사 이력 변경·직원 사칭·자격 증명 조회는 불가' }));
     add('usage', '실제 관리 함수들의 입력 스키마·예시·멱등성·오류 처리 방법을 설명합니다.', { tool: text(100).optional() }, a => this.usage(a.tool));
     add('readme', '이 시스템의 개요·구성·사양·운영 순서·권한과 이력 보존 경계를 설명합니다.', {}, () => this.readme());
     add('system_snapshot', '웹 대시보드·직원·조직·업무·설정에 대응하는 운영 스냅샷을 조회합니다. 목록별 최대 500건입니다.', {}, () => this.snapshot());
@@ -70,6 +71,8 @@ export class AdminService {
     add('employee_transfer', '직원을 다른 조직으로 전환합니다. 사유를 남기고 이전 호출 권한은 해제합니다.', { employeeId: uuid, organizationId: uuid, supervisorId: uuid.nullable().default(null), reason: text(500) }, a => store.transferEmployee(a.employeeId, a.organizationId, a.supervisorId, a.reason), write);
     add('call_permissions_set', '관리 AI가 호출할 작업 AI 목록을 전체 교체합니다. 빈 목록은 전체 해제입니다.', { managerId: uuid, workerIds: z.array(uuid).max(500) }, a => store.setCallPermissions(a.managerId, a.workerIds), destructive);
     add('session_add', '직원에게 새 업무 세션을 준비합니다. 실제 CLI ID 확정 후 현재 세션으로 전환합니다.', { employeeId: uuid, label: z.string().max(100).optional(), ...config }, (a, key) => store.employeeSessionAdd('external-admin', key, a.employeeId, a), write);
+    add('session_message', '지정한 기존 업무 세션으로 발언을 비동기 전달합니다. 반환된 Job/Operation으로 실행 상태를 확인하세요.', { sessionId: uuid, body: text(10000) }, (a, key) => store.sessionMessage('external-admin', key, a.sessionId, a.body), write);
+    add('interview_apply', '사용자가 확정한 면담 방향 지침을 해당 직원의 현재 업무 세션에 전달합니다. 면담 본문은 자동 공유하지 않습니다.', { interviewId: uuid, direction: text(10000) }, (a, key) => store.interviewApply('external-admin', key, a.interviewId, a.direction), write);
     add('session_config_set', '현재 업무 세션의 모델·페르소나·개별 스킬을 다음 실행 기준으로 변경합니다.', { sessionId: uuid, expectedRevision: revision, ...config }, a => store.employeeConfig('external-admin', a.sessionId, a.expectedRevision, a), write);
     add('session_events', '업무·면담 세션에서 수집된 공개 이벤트를 조회합니다. 비공개 추론은 제공하지 않습니다.', { sessionId: uuid, cursor: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(100).default(100) }, a => {
       this.maintenance.require('sessions', a.sessionId);

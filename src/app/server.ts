@@ -1,3 +1,4 @@
+import { internalTools, internalUsage } from './internal-tools.js';
 import {
   createServer as httpServer,
   type IncomingMessage,
@@ -351,6 +352,12 @@ export function createServer(store: Store, options: Options): Server {
           body.employeeId as string,
           body.topic as string
         );
+      } else if (/^\/api\/interviews\/[0-9a-f-]+\/apply$/.test(path) && request.method === 'POST') {
+        result = store.interviewApply('operator', key(request, body), path.split('/')[3]!, body.direction as string);
+        status = 202;
+      } else if (/^\/api\/sessions\/[0-9a-f-]+\/messages$/.test(path) && request.method === 'POST') {
+        result = store.sessionMessage('operator', key(request, body), path.split('/')[3]!, body.body as string);
+        status = 202;
       } else if (
         /^\/api\/interviews\/[0-9a-f-]+\/messages$/.test(path) &&
         request.method === 'POST'
@@ -530,20 +537,46 @@ async function handleMcpRequest(store: Store, request: IncomingMessage, response
 
 function mcpCall(store: Store, actorId: string, body: Body): unknown {
   const tool = body.tool;
-  const args = (body.args ?? {}) as Body;
+  let args = (body.args ?? {}) as Body;
   if (
     typeof tool !== 'string' ||
     !args || typeof args !== 'object' ||
     Array.isArray(args)
   )
     throw new AppError('INVALID_INPUT', 'tool');
+  const spec = Object.hasOwn(internalTools, tool) ? internalTools[tool as keyof typeof internalTools] : undefined;
+  if (!spec) throw new AppError('INVALID_INPUT', 'tool');
+  const parsed = spec.schema.safeParse(args);
+  if (!parsed.success) throw new AppError('INVALID_INPUT', 'tool arguments');
+  args = parsed.data as Body;
   const idem = args.idempotency_key as string;
   switch (tool) {
+    case 'whoami': {
+      const employee = store.get('employees', actorId)!;
+      return { employeeId: actorId, name: employee.name, role: employee.role, currentSession: store.row('SELECT id,label,codex_id,status FROM sessions WHERE employee_id=? AND is_current=1', actorId), scope: 'employee', permissions: '명시적으로 허용된 실무자만 호출 가능' };
+    }
+    case 'usage': {
+      if (args.tool && !Object.hasOwn(internalTools, String(args.tool))) throw new AppError('NOT_FOUND', 'tool', 404);
+      return internalUsage(args.tool as string | undefined);
+    }
+    case 'session_list':
+    case 'session_create': {
+      const workerId = String(args.worker_id ?? actorId);
+      const employee = store.get('employees', workerId);
+      const allowed = employee?.status === 'active' && store.get('employees', actorId)?.role === 'manager' && store.row('SELECT * FROM call_permissions WHERE manager_id=? AND worker_id=?', actorId, workerId);
+      if ((workerId !== actorId || tool === 'session_create') && !allowed) throw new AppError('FORBIDDEN', 'call permission', 403);
+      if (tool === 'session_create') return store.employeeSessionAdd(actorId, idem, workerId, { label: args.label as string | undefined, model: String(employee!.model), persona: String(employee!.persona), skillIds: JSON.parse(String(employee!.skill_ids)) });
+      const cursor = Number(args.cursor), limit = Number(args.limit);
+      const sessions = store.rows('SELECT rowid AS cursor,* FROM sessions s WHERE employee_id=? AND rowid>? AND NOT EXISTS (SELECT 1 FROM interviews i WHERE i.session_id=s.id) ORDER BY rowid LIMIT ?', workerId, cursor, limit + 1);
+      const more = sessions.length > limit; if (more) sessions.pop();
+      return { sessions, nextCursor: more ? sessions.at(-1)!.cursor : null };
+    }
+
     case 'operation_get': {
       const operation = store.get('operations', args.operation_id as string);
       if (!operation || operation.actor !== actorId)
         throw new AppError('NOT_FOUND', 'operation', 404);
-      return operation;
+      return { ...operation, jobs: store.rows('SELECT id,session_id,status,attempt,due_at FROM jobs WHERE operation_id=? ORDER BY created_at', String(operation.id)), runs: store.rows('SELECT r.* FROM runs r JOIN jobs j ON j.id=r.job_id WHERE j.operation_id=? ORDER BY r.started_at', String(operation.id)) };
     }
     case 'inbox_list':
       return store.inboxFor(actorId);
@@ -593,6 +626,7 @@ function mcpCall(store: Store, actorId: string, body: Body): unknown {
         workOrderId: args.work_order_id as string | undefined,
         parentTaskId: args.parent_task_id as string | undefined,
         workerId: args.worker_id as string,
+        sessionId: args.session_id as string | undefined,
         title: args.title as string,
         goal: args.goal as string,
         criteria: args.criteria as Criterion[],

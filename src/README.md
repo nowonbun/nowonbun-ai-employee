@@ -10,12 +10,30 @@ TypeScript·SQLite·Codex CLI·System MCP를 단일 호스트에서 실행하는
 | 관리 AI·작업 AI | 관리 AI가 업무를 분해하고 허용된 작업 AI에게 위임합니다. 조직 소속·직속 관계와 호출 권한은 별개입니다. |
 | 실행 관리 | Job으로 접수하고 Runner가 Codex CLI를 실행합니다. 실제 실행은 Run으로 기록하며 접수 성공과 업무 완료를 구분합니다. |
 | 직원용 MCP | 실행별 직원 토큰으로 허용된 내부 업무 함수만 호출합니다. 외부 관리 도구와 다른 경로·포트·인증을 사용합니다. |
-| 외부 AI 관리 MCP | 전용 Bearer 토큰으로 운영 기능을 호출합니다. `usage`·`readme`를 포함한 46개 도구를 제공합니다. |
+| 외부 AI 관리 MCP | 전용 Bearer 토큰으로 운영 기능을 호출합니다. `whoami`·`usage`·`readme`와 운영 도구를 제공합니다. 실제 목록은 `usage`가 기준입니다. |
 | 저장·감사 | SQLite에 직원·세션·업무·실행·정책·스킬 버전·관리 요청과 감사 이력을 보존합니다. |
 
 구현 기준: [관리 도구 등록](app/admin-service.ts), [서버 시작·종료](app/main.ts), [정책·사용 지표](app/governance.ts). 외부 관리 MCP의 상세 연결 예시와 제약은 [전용 안내서](ADMIN_MCP.md)에 있습니다.
 
 ## 로컬 실행 (Docker 불필요)
+
+### 2026-11-22 보완 사항
+- 직원 MCP의 `whoami`·`usage`·`session_list`·`session_create`와 기존 세션 지정 위임을 지원합니다. [직원 MCP 안내](EMPLOYEE_MCP.md)를 참고하세요.
+- 관리 MCP의 `whoami`·`session_message`·`interview_apply`를 추가했습니다. 면담 화면의 **업무 방향에 적용**으로 확정 지침만 현재 업무 세션에 전달합니다.
+- 공개 요청·응답·구조화된 도구 결과를 보존하며, 실제 업무 완료와 CLI 실행 종료를 구분합니다.
+- 로컬 자동 검증은 [최종 로그](../work/final-test.log), 테스트 범위는 [사양](../test-case/acceptance-spec.ko.md)이 기준입니다. 실제 모델 연동 미실행은 자동 테스트 통과와 구분합니다.
+
+실제 모델 연동 검증은 로그인된 Codex 홈에 세션·로그를 쓰고 사용량을 소비합니다. 이를 승인한 환경에서만 다음을 실행하세요. 운영 DB와 `.env`는 사용하지 않고 `work/live-<시각>`에 별도 DB·결과를 보존합니다.
+
+```powershell
+$env:AI_EMPLOYEE_LIVE_TEST = '1'
+$env:CODEX_LIVE_MODEL = 'gpt-5.6-sol' # 이 테스트 계정의 model/list에서 확인한 기본값. 다른 계정은 별도 확인
+npm run test:live
+Remove-Item Env:AI_EMPLOYEE_LIVE_TEST
+Remove-Item Env:CODEX_LIVE_MODEL
+```
+
+실제 테스트에서 이 로그인 계정은 `gpt-6-luna`와 `gpt-6.1-sol` 요청을 `model_not_found`로 거부했고, CLI `model/list`는 `gpt-5.6-sol`을 기본값으로 반환했습니다. [모델 조회 로그](../work/model-list.log)가 해당 환경의 증거입니다. 모델 캐시나 예시 이름만으로 계정의 실제 사용 가능 여부를 단정하지 마세요. 운영 `.env`의 `MODEL_CHOICES`도 사용할 계정의 목록에 맞춰 설정해야 합니다. 이번 검증은 운영 `.env`를 자동 변경하지 않습니다.
 
 Node.js 24 이상과 로컬 Codex CLI가 필요합니다. Codex에 로그인한 것과 **같은 OS 사용자**로 실행하세요.
 
@@ -72,15 +90,15 @@ node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('h
 
 | 분류 | 도구 |
 |---|---|
-| 안내·조회 | `usage`, `readme`, `system_snapshot`, `records_list`, `record_get`, `admin_operation_get` |
+| 안내·조회 | `whoami`, `usage`, `readme`, `system_snapshot`, `records_list`, `record_get`, `admin_operation_get` |
 | 직원 | `employee_create`, `employee_update`, `employee_delete`, `employee_restore` |
 | 조직·배치·권한 | `organization_create`, `organization_update`, `organization_delete`, `employee_assign`, `employee_transfer`, `call_permissions_set` |
-| 세션·대화 | `session_add`, `session_config_set`, `session_events`, `session_reindex` |
+| 세션·대화 | `session_add`, `session_config_set`, `session_events`, `session_reindex`, `session_message` |
 | 업무 | `work_order_create`, `work_process_get` |
 | 스킬·페르소나 | `skill_create`, `skill_update`, `skill_delete`, `persona_create`, `persona_update`, `persona_delete` |
 | 공통 AI 정책 | `ai_policy_get`, `ai_policy_preview`, `ai_policy_set`, `ai_policy_clear`, `ai_policy_restore` |
 | 일정·실행·복구 | `schedule_set`, `schedule_delete`, `manager_wake`, `run_cancel`, `job_control` |
-| 면담 | `interview_create`, `interview_message`, `interview_close` |
+| 면담 | `interview_create`, `interview_message`, `interview_close`, `interview_apply` |
 | 요금·로그·관측·복원 | `model_price_set`, `model_price_delete`, `log_source_set`, `mcp_metrics_get`, `resource_restore` |
 
 - `usage({})`: 실제 등록된 전체 도구의 이름·설명·JSON 입력 스키마·필수 항목·예시와 오류 처리 규칙을 반환합니다. `usage({tool:"skill_update"})`처럼 한 도구만 조회할 수 있습니다. 예시 UUID는 실제 ID로 바꾸세요.

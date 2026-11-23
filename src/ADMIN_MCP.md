@@ -113,3 +113,10 @@ await client.close();
 외부 관리 변경은 `external-admin` 행위자와 `admin_operations`·감사 이벤트로 추적합니다. 직원용 MCP 사용 지표는 내부 도구 호출을 집계하며 외부 관리 감사와 분리합니다. 프롬프트·토큰을 지표 인자로 기록하지 않습니다.
 
 세 리스너는 같은 프로세스·SQLite를 사용합니다. 네트워크 경로와 인증 경계는 분리하지만 별도 프로세스나 DB로 격리하는 것은 아닙니다. 실제 계정 인증·모델 사용 가능 여부·다른 컴퓨터의 TLS 접속은 사용 환경에서 별도 검증해야 합니다.
+## 2026-11-22 추가 계약
+
+- `whoami({})`: 인증 역할 `operator`, 관리 범위와 포트를 반환합니다. 토큰은 반환하지 않습니다.
+- `session_message({sessionId,body,idempotencyKey})`: 준비된 기존 업무 세션에 비동기 발언을 전달합니다. 면담에는 `interview_message`를 사용하세요. 세션은 `records_list({table:"sessions"})`로 찾습니다.
+- `interview_apply({interviewId,direction,idempotencyKey})`: 운영자가 확정한 지침만 해당 직원의 현재 업무 세션에 전달합니다. 면담 전체는 자동 공유하지 않으며, 목표·권한 설정을 자동 변경하지 않습니다.
+- 위 두 쓰기의 응답 `result`에는 내부 `operationId`, `jobId`, `sessionId`가 있습니다. 바깥 관리 Operation의 `completed`는 접수 처리 완료입니다. `record_get({table:"jobs",id:jobId})`, `records_list({table:"runs"})` 또는 내부 Operation을 따로 조회하여 실제 실행 완료를 확인하세요.
+- 전체 함수·파라미터의 기준은 `usage({})`입니다. 직원 MCP 세션 관리와의 차이는 [직원 MCP 안내](EMPLOYEE_MCP.md)를 참고하세요.
